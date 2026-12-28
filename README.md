@@ -8,4 +8,4 @@ Diario alimentare da aggiungere alla schermata Home. Scrivi, detta o fotografa q
 
 ## Valori nutrizionali
 
-I valori per 100 g vengono dalla [tabella Ciqual 2025](https://doi.org/10.5281/zenodo.17550133) di Anses, licenza [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Selezione e traduzione italiana dei nomi sono di Strati. L'AI riconosce alimenti e grammi e sceglie la riga; gli alimenti assenti restano stime, segnate come tali. `tabella.js` si ricrea con `src/tabella/tabella.py`.
+I valori per 100 g vengono dalla [tabella Ciqual 2025](https://doi.org/10.5281/zenodo.17550133) di Anses, licenza [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Selezione e traduzione italiana dei nomi sono di Strati. L'AI riconosce alimenti e grammi; l'app abbina da sola le righe sicure, il resto resta una stima segnata come tale. `tabella.js` si ricrea con `src/tabella/tabella.py`.

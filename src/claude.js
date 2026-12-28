@@ -9,7 +9,7 @@ const schema = (colori) => obj({
     giorno: { type: 'integer' },
     pasto: { type: 'string', enum: ['colazione', 'pranzo', 'cena', 'spuntino'] },
     nome: t,
-    voci: { type: 'array', items: obj({ n: t, t: { type: 'integer' }, et: { type: 'boolean' }, g: n, kcal: n, p: n, c: n, f: n, fi: n, z: n, s: n, sale: n, col: { type: 'string', enum: colori } }) },
+    voci: { type: 'array', items: obj({ n: t, et: { type: 'boolean' }, g: n, kcal: n, p: n, c: n, f: n, fi: n, z: n, s: n, sale: n, col: { type: 'string', enum: colori } }) },
     dubbio: { anyOf: [obj({ q: t, o: { type: 'array', items: obj({ t, voce: { type: 'integer' }, g: n }) } }), { type: 'null' }] },
   }) },
   acqua_ml: n,
@@ -84,13 +84,13 @@ async function gemini(key, model, prompt, { images, signal, effort, schema }) {
   const parts = [{ text: prompt }];
   if (images) parts.unshift({ inlineData: { mimeType: 'image/jpeg', data: await base64(images) } });
   const corpo = { contents: [{ role: 'user', parts }], generationConfig: {
-    maxOutputTokens: 16000, thinkingConfig: { thinkingLevel: 'LOW' },
+    maxOutputTokens: 16000, thinkingConfig: { thinkingLevel: effort.toUpperCase() },
     ...(schema && { responseMimeType: 'application/json', responseJsonSchema: schema }),
   } };
   let r;
   const t0 = Date.now(), segna = (m) => { window.Strati.tempo = { s: Math.round((Date.now() - t0) / 1000), riserva: m !== model }; };
   // se il modello principale non risponde in tempo si passa a quello leggero
-  try { r = await google(key, model + ':generateContent', corpo, signal, 25_000); segna(model); }
+  try { r = await google(key, model + ':generateContent', corpo, signal, 45_000); segna(model); }
   catch (e) {
     // limite raggiunto, modello occupato o ritirato: si prova quello leggero, che ha un limite suo
     if (!['quota', 'pieno', 'modello'].includes(e.code) || model === RISERVA) throw e;
