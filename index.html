@@ -23,7 +23,7 @@ button{background:none;border:0;padding:0;min-height:44px;cursor:pointer;touch-a
 button:active{transform:scale(.97)}button:disabled{opacity:.4}
 :focus-visible{outline:2px solid var(--act);outline-offset:2px}
 h1,h2,.num,.big{font-family:Gabarito,-apple-system,sans-serif;font-variant-numeric:tabular-nums}
-header nav{display:flex;gap:16px;font-size:15px}header{gap:10px;display:flex;align-items:center;justify-content:space-between;padding:calc(10px + env(safe-area-inset-top)) 18px 0}
+header nav{flex:none;display:flex;gap:16px;font-size:15px}header{gap:10px;display:flex;align-items:center;justify-content:space-between;padding:calc(10px + env(safe-area-inset-top)) 18px 0}
 h1{margin:0;font-size:27px;line-height:1.1;font-weight:700}h1::first-letter{text-transform:uppercase}
 .link{color:var(--act);font-weight:600;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
 #week{display:grid;grid-template-columns:30px repeat(7,minmax(0,1fr)) 30px;padding:6px 8px 10px;align-items:end}
@@ -32,6 +32,11 @@ h1{margin:0;font-size:27px;line-height:1.1;font-weight:700}h1::first-letter{text
 .day i{display:flex;flex-direction:column-reverse;width:22px;height:42px;background:var(--empty);overflow:hidden}
 .day b{font-weight:500;padding:1px 7px;border-radius:4px}.day[aria-current=date] b{background:var(--ink);color:var(--bg);font-weight:700}
 .day i u{display:block;flex:none}
+#tabs{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line)}#tabs button{font-weight:600;color:var(--soft);border-bottom:3px solid transparent}#tabs [aria-selected=true]{color:var(--ink);border-color:var(--ink)}
+#vh{padding:18px 18px 16px;display:flex;align-items:flex-end;gap:16px}#vh .big{font-size:76px;flex:none;white-space:nowrap}#vh .big small{font-size:24px;color:var(--soft);letter-spacing:0}#vh p{margin:0 0 6px;font-size:17px}#vh p span{display:block;color:var(--soft);font-size:14px}
+.pt{position:relative;padding:0 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--empty);border-bottom:2px solid var(--bg);overflow:hidden}.pt i{position:absolute;inset:0;transform-origin:left}.pt span{position:relative;background:var(--bg);padding:3px 8px;border-radius:4px;font-size:15px}.pt span b{font-family:Gabarito,sans-serif;font-size:17px}
+#vw{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center;font-size:13px;color:var(--soft);margin-top:8px}#vw b{display:block;font:700 19px Gabarito,sans-serif;color:var(--ink)}
+.tip{margin:0;padding:12px 0;border-bottom:1px solid var(--line)}.tip b{display:block}
 #hero{display:grid;grid-template-columns:minmax(0,1fr) 36%;border-block:1px solid var(--line)}
 #fig{padding:16px 18px 18px}
 .big{font-size:60px;line-height:.95;font-weight:700;letter-spacing:-.02em}
@@ -83,11 +88,15 @@ dialog::backdrop{background:#1b111880}@starting-style{dialog[open]{transform:tra
 <header><h1 id="ttl">Oggi</h1><nav><button class="link" id="goals">Obiettivi</button><button class="link" id="set">Impostazioni</button></nav></header>
 <main>
 <nav id="week" aria-label="Giorni della settimana"></nav>
+<div id="tabs" role="tablist"><button role="tab" id="tD" aria-controls="diario" aria-selected="true">Diario</button><button role="tab" id="tV" aria-controls="voto" aria-selected="false">Voto</button></div>
+<div id="diario" role="tabpanel" aria-labelledby="tD">
 <div id="hero"><div id="fig"></div><div id="stack" role="img"></div></div>
 <section id="list"></section>
 <div id="lim"></div>
 <div id="water"><span id="wt"></span><button id="wm" aria-label="Togli un bicchiere d'acqua">−</button><button id="wp" aria-label="Aggiungi un bicchiere d'acqua">+</button></div>
 <p id="avg"></p>
+</div>
+<div id="voto" role="tabpanel" aria-labelledby="tV" hidden></div>
 </main>
 <footer><div id="usual"></div><p id="say" role="status" hidden></p>
 <form class="c" id="comp" autocomplete="off">
@@ -98,4 +107,4 @@ dialog::backdrop{background:#1b111880}@starting-style{dialog[open]{transform:tra
 </form></footer></div>
 <div id="toast" role="status"><span></span><button></button></div>
 <dialog id="dlg"></dialog>
-<script src="claude.js" defer></script><script src="app.js" defer></script></body></html>
+<script src="claude.js?v=2" defer></script><script src="app.js?v=2" defer></script></body></html>

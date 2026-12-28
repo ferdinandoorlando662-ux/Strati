@@ -49,7 +49,7 @@ function drawStack(){
 }
 function draw(){
   const T=today(),g=goal(),es=of(day),t=sumV(es.flatMap(([,o])=>o.voci)),D=dt(day);
-  $('ttl').textContent=day===T?'Oggi':day===add(T,-1)?'Ieri':D.toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'});
+  $('ttl').textContent=day===T?'Oggi':day===add(T,-1)?'Ieri':D.toLocaleDateString('it-IT',{weekday:'short',day:'numeric',month:'short'});
   const m=monday(day),days=[0,1,2,3,4,5,6].map(i=>add(m,i));
   $('week').innerHTML=`<button class="ar" data-w="-7" aria-label="Settimana prima">‹</button>`+days.map(k=>{const ls=layers(k);const s=Math.max(g.kcal,ls.reduce((a,l)=>a+l.k,0));
     return`<button class="day" data-d="${k}" ${k===day?'aria-current="date"':''} ${k>T?'disabled':''} aria-label="${dt(k).toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'})}"><i>${ls.map(l=>`<u style="height:${l.k/s*100}%;background:${l.c}"></u>`).join('')}</i><b>${dt(k).getDate()}</b></button>`}).join('')+`<button class="ar" data-w="7" aria-label="Settimana dopo" ${add(m,7)>T?'disabled':''}>›</button>`;
@@ -67,11 +67,80 @@ function draw(){
   $('list').innerHTML=h;
   const full=days.filter(k=>k<=T&&of(k).length);
   $('avg').textContent=(full.length>1?(a=>`Media della settimana su ${full.length} giorni segnati: ${nf(a.kcal/full.length)} kcal, ${nf(a.p/full.length)} g di proteine, ${nf(a.fi/full.length)} g di fibre.`)(sumV(full.flatMap(k=>of(k).flatMap(([,o])=>o.voci)))):'');
+  if(vista==='voto')drawVoto();
   const me=mealNow(),fr={};for(const[i,o]of items)if(o.voci&&o.m===me&&o.d!==day){const k=o.nome.toLowerCase();fr[k]={n:(fr[k]?.n||0)+1,i,o,t:Math.max(o.t,fr[k]?.t||0)}}
   const had=new Set(es.map(([,o])=>o.nome.toLowerCase()));
   $('usual').innerHTML=Object.entries(fr).filter(([k,x])=>x.n>1&&!had.has(k)).sort((a,b)=>b[1].n-a[1].n||b[1].t-a[1].t).slice(0,5).map(([,x])=>`<button data-again="${esc(x.i)}">+ ${esc(x.o.nome)}</button>`).join('');
 }
-const go=d=>{day=d>today()?today():d;draw();document.querySelector('main').scrollTop=0};
+/* --- voto: 10 punti, calcolati qui con regole fisse --- */
+const REG=[['kcal',3,'limone'],['p',2,'salmone'],['fi',2,'spinaci'],['z',1,'fragola'],['s',1,'latte'],['sale',1,'mirtillo']];
+const fra=(x,a,b)=>Math.min(1,Math.max(0,(x-a)/(b-a))); // 0 in a, 1 in b
+function voto(d){
+  const es=of(d);if(!es.length)return null;
+  const vs=es.flatMap(([,o])=>o.voci),t=sumV(vs),g=goal(),q=t.kcal/g.kcal,corso=d===today()&&q<.85;
+  // a giornata aperta si guarda la qualità di quanto mangiato finora, senza giudicare le calorie
+  if(!corso&&q<.5)return{poco:true,t,g};
+  const f=corso?Math.max(.25,q):1,righe=[];
+  for(const[k,max,c]of REG){
+    if(k==='kcal'){if(!corso)righe.push({k,max,c,v:max*(q<1?fra(q,.6,.9):1-fra(q,1.1,1.5)),m:g.kcal});continue}
+    const su=k==='p'||k==='fi',m=g[k]*(su?f:corso?Math.max(.5,f):1);
+    righe.push({k,max,c,m,su,v:max*(su?fra(t[k]/m,.2,.95):1-fra(t[k]/m,1,1.8))});
+  }
+  const tot=righe.reduce((a,r)=>a+r.max,0);
+  return{corso,t,g,q,vs,righe,n:Math.round(righe.reduce((a,r)=>a+r.v,0)/tot*100)/10};
+}
+const parola=n=>n>=8.5?'Ottima giornata':n>=7?'Buona giornata':n>=5.5?'Discreta, con margine':'C’è da sistemare qualcosa';
+function consigliBase(V){
+  const chi=k=>{const v=[...V.vs].sort((a,b)=>b[k]*b.g-a[k]*a.g)[0];return`${v.n} (${nf(v[k]*v.g/100,1)} g)`},o=V.corso?'Nei prossimi pasti':'La prossima volta';
+  const T={
+    kcal:()=>V.q<1?['Hai mangiato meno del previsto',`Mancano ${nf(V.g.kcal-V.t.kcal)} kcal al tuo obiettivo. Uno spuntino con frutta secca o yogurt aiuta, se avevi fame. Se invece hai dimenticato qualcosa, aggiungilo.`]:['Un po’ sopra l’obiettivo','Non serve saltare pasti per recuperare: domani torna alle porzioni solite. Conta la media della settimana.'],
+    p:()=>['Più proteine',`${o} aggiungi una porzione di legumi, pesce, uova, carne magra o yogurt greco.`],
+    fi:()=>['Più fibre',`${o} metti una porzione di verdura, un frutto intero o legumi, e scegli pane o pasta integrale.`],
+    z:()=>['Zuccheri alti',`Arrivano soprattutto da: ${chi('z')}. Riduci un po’ quella porzione, o alternala con frutta intera.`],
+    s:()=>['Grassi saturi alti',`Arrivano soprattutto da: ${chi('s')}. Alternalo con olio d’oliva, pesce o frutta secca.`],
+    sale:()=>['Sale alto',`Arriva soprattutto da: ${chi('sale')}. ${o} insaporisci con spezie, limone o erbe e limita salumi e formaggi stagionati.`]};
+  return V.righe.filter(r=>r.v<r.max*.8).sort((a,b)=>(b.max-b.v)-(a.max-a.v)).slice(0,3).map(r=>T[r.k]());
+}
+const firma=d=>of(d).map(([i,o])=>i+Math.round(sumV(o.voci).kcal)).join();
+let vista='diario',chiedo='',chiedoErr='';
+function drawVoto(){
+  const V=voto(day),el=$('voto');
+  if(!V){el.innerHTML=`<section><p class="empty">Il voto compare appena segni il primo pasto${day===today()?'':' di questo giorno'}.</p></section>`;return}
+  let h='';
+  if(V.poco)h=`<section><p class="empty">Per questo giorno hai segnato solo ${nf(V.t.kcal)} kcal, troppo poche per dare un voto sensato. Se hai dimenticato qualche pasto, aggiungilo.</p></section>`;
+  else{
+    const tips=consigliBase(V),S=items.get('voto-'+day),vecchio=S&&S.firma!==firma(day);
+    h=`<div id="vh"><div class="big">${nf(V.n,1)}<small>/10</small></div><p>${V.corso?'Finora':parola(V.n)}<span>${V.corso?'Provvisorio: valuta cosa hai mangiato, non quanto ti manca.':'Calcolato sui tuoi obiettivi.'}</span></p></div>`+
+    V.righe.map(r=>`<div class="pt" style="height:${34+r.max*10}px"><i style="background:${col(r.c)};transform:scaleX(${r.v/r.max})"></i><span>${NN[r.k]} ${nf(V.t[r.k],['z','s','sale'].includes(r.k)?1:0)} ${r.k==='kcal'?`su ${nf(r.m)}`:`g, ${r.su?'almeno':'max'} ${nf(r.m,r.k==='sale'?1:0)}`}</span><span><b>${nf(r.v,1)}</b> su ${r.max}</span></div>`).join('')+
+    `<section><h2>Come migliorare</h2>${tips.length?tips.map(([a,b])=>`<p class="tip"><b>${esc(a)}</b>${esc(b)}</p>`).join(''):`<p class="tip">${V.corso?'Per ora va tutto bene. Continua così.':'Niente da correggere: tutti i valori sono dove dovrebbero.'}</p>`}
+    <h2>Idee sui tuoi piatti</h2>${S?`<p class="tip">${esc(S.bene)}</p>`+S.consigli.map(c=>`<p class="tip"><b>${esc(c.titolo)}</b>${esc(c.testo)}</p>`).join('')+(vecchio?'<p class="note">Da allora hai cambiato il diario.</p>':''):''}
+    ${chiedo===day?'<p class="note work">Guardo cosa hai mangiato</p>':(!S||vecchio)?`${S?'':'<p class="note">Claude guarda i pasti di questo giorno e propone cambi concreti. Usa un po’ del tuo credito.</p>'}${chiedoErr?`<p class="note">${esc(chiedoErr)}</p>`:''}<button class="go" data-idee>${S?'Aggiorna le idee':'Chiedi a Claude'}</button>`:''}</section>`;
+  }
+  const m=monday(day),ds=[0,1,2,3,4,5,6].map(i=>add(m,i)),vv=ds.map(k=>k>today()?null:voto(k)),ok=vv.filter(v=>v&&!v.poco&&!v.corso);
+  h+=`<section><h2>Settimana${ok.length>1?`<span>media ${nf(ok.reduce((a,v)=>a+v.n,0)/ok.length,1)}</span>`:''}</h2><div id="vw">${ds.map((k,i)=>`<div><b>${vv[i]&&!vv[i].poco?nf(vv[i].n,1):'–'}</b>${dt(k).toLocaleDateString('it-IT',{weekday:'short'})}</div>`).join('')}</div><p class="note">Il voto è un’indicazione basata su stime, non un giudizio medico.</p></section>`;
+  el.innerHTML=h;
+}
+async function idee(){
+  const d=day,V=voto(d);if(!V||V.poco||chiedo)return;chiedo=d;chiedoErr='';draw();const f=firma(d);
+  try{
+    if(!cfg.k)throw{code:'none'};
+    const r=await window.Strati.consigli(cfg.k,cfg.m,`Sei un consulente di buon senso in un diario alimentare italiano. Guarda i pasti del giorno e proponi miglioramenti concreti.
+Pasti: ${JSON.stringify(of(d).map(([,o])=>({pasto:o.m,nome:o.nome,ingredienti:o.voci.map(v=>`${v.n} ${v.g} g`)})))}
+Totali: ${JSON.stringify(Object.fromEntries(N.map(k=>[k,Math.round(V.t[k]*10)/10])))}. Obiettivi (zuccheri z, saturi s e sale sono massimi): ${JSON.stringify(V.g)}.
+${V.corso?'La giornata è ancora in corso: consiglia anche cosa mangiare nei prossimi pasti.':'La giornata è finita: consiglia cosa cambiare la prossima volta.'}
+Scrivi in italiano semplice, dando del tu, senza emoji.
+- "bene": una frase su una cosa riuscita, vera e specifica.
+- "consigli": da 2 a 3. "titolo" di poche parole; "testo" di una o due frasi, legato ai piatti elencati, con sostituzioni o quantità precise.
+- Parti da ciò che pesa di più. Non inventare cibi che non ci sono.
+- Tono gentile: niente colpe, digiuni, pasti saltati o cibi vietati. Se le calorie sono sotto l'obiettivo non proporre di mangiare meno. Niente diagnosi o integratori.`);
+    const c=(Array.isArray(r?.consigli)?r.consigli:[]).slice(0,3).map(x=>({titolo:String(x.titolo||'').slice(0,80),testo:String(x.testo||'').slice(0,400)})).filter(x=>x.testo);
+    if(!c.length)throw{};store.put('voto-'+d,{d,firma:f,bene:String(r.bene||'').slice(0,300),consigli:c});
+  }catch(e){chiedoErr=ERR[e?.code]||'Le idee non sono arrivate. Riprova.'}
+  chiedo='';draw();
+}
+const mostra=v=>{vista=v;$('diario').hidden=v!=='diario';$('voto').hidden=v!=='voto';$('tD').setAttribute('aria-selected',v==='diario');$('tV').setAttribute('aria-selected',v==='voto');draw()};
+$('tD').onclick=()=>mostra('diario');$('tV').onclick=()=>mostra('voto');
+const go=d=>{chiedoErr='';day=d>today()?today():d;draw();document.querySelector('main').scrollTop=0};
 
 /* --- Claude --- */
 let pend=[];
@@ -115,7 +184,7 @@ ${FORMATO}`,{signal:p.ctl.signal,cache:false,...(p.img?{images:p.img}:{})});
 }
 const drop=p=>{p.ctl?.abort();pend=pend.filter(x=>x!==p);if(p.url)URL.revokeObjectURL(p.url);draw()};
 const pendHTML=p=>`<div class="pend ${p.url?'':'t'}">${p.url?`<img src="${p.url}" alt="La tua foto">`:''}<div>${p.txt?`<p>${esc(p.txt)}</p>`:''}${p.err?`<small>${esc(p.err)}</small><div><button class="link" data-retry="${p.id}">Riprova</button><button class="link" data-drop="${p.id}">Togli</button></div>`:`<small class="work">${p.url?'Guardo cosa c’è nel piatto':'Faccio i conti'}</small><button class="link" data-drop="${p.id}">Annulla</button>`}</div></div>`;
-function submit(txt,img){const p={id:uid(),d:day,txt,img,url:img?URL.createObjectURL(img):null};pend.unshift(p);run(p);const m=document.querySelector('main');m.scrollTo({top:Math.max(0,$('list').offsetTop-m.offsetTop-m.clientHeight*.55),behavior:'smooth'})}
+function submit(txt,img){const p={id:uid(),d:day,txt,img,url:img?URL.createObjectURL(img):null};pend.unshift(p);mostra('diario');run(p);const m=document.querySelector('main');m.scrollTo({top:Math.max(0,$('list').offsetTop-m.offsetTop-m.clientHeight*.55),behavior:'smooth'})}
 async function shrink(f){
   const u=URL.createObjectURL(f);
   try{const im=new Image();im.src=u;await im.decode();const k=Math.min(1,1400/Math.max(im.naturalWidth,im.naturalHeight)),c=document.createElement('canvas');c.width=im.naturalWidth*k;c.height=im.naturalHeight*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);return await new Promise((a,b)=>c.toBlob(x=>x?a(x):b(),'image/jpeg',.86))}finally{URL.revokeObjectURL(u)}
@@ -242,7 +311,7 @@ document.addEventListener('click',e=>{
   else if(d.retry)run(pend.find(p=>p.id===d.retry));else if(d.drop)drop(pend.find(p=>p.id===d.drop));
   else if(d.ans){const c=structuredClone(items.get(d.ans)),a=c.dubbio?.o[d.n];if(a)c.voci[a.voce].g=a.g;c.dubbio=null;items.set(d.ans,c);put(d.ans,c);draw()}
   else if('x'in d)dlg.close();
-  else if('set'in d)setSheet();else if('exp'in d)backup();
+  else if('idee'in d)idee();else if('set'in d)setSheet();else if('exp'in d)backup();
   else if('kdel'in d){try{localStorage.removeItem('stratiChiave')}catch{}dlg.close();draw();toast('Chiave tolta')}
   else if('man'in d){cur=null;editV()}
   else if(cur&&items.has(cur)){const o=items.get(cur),c=structuredClone(o);

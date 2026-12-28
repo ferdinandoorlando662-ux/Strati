@@ -38,7 +38,11 @@ window.Strati = {
   async prova(key, model) {
     try { await client(key).models.retrieve(model); } catch (e) { throw { code: codice(e) }; }
   },
-  async stima(key, model, prompt, { images, signal, colori }) {
+  stima: (key, model, prompt, { images, signal, colori }) => chiedi(key, model, prompt, { images, signal, effort: 'medium', schema: schema(colori) }),
+  consigli: (key, model, prompt) => chiedi(key, model, prompt, { effort: 'low', schema: obj({ bene: t, consigli: { type: 'array', items: obj({ titolo: t, testo: t }) } }) }),
+};
+
+async function chiedi(key, model, prompt, { images, signal, effort, schema }) {
     try {
       const content = [{ type: 'text', text: prompt }];
       if (images) content.unshift({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: await base64(images) } });
@@ -48,11 +52,10 @@ window.Strati = {
         // se il modello rifiuta per errore una richiesta innocua, risponde quello di riserva
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
-        output_config: { effort: 'medium', format: { type: 'json_schema', schema: schema(colori) } },
+        output_config: { effort, format: { type: 'json_schema', schema } },
         messages: [{ role: 'user', content }],
       }, { signal });
       if (r.stop_reason !== 'end_turn') throw { code: 'altro' };
       return JSON.parse(r.content.filter((b) => b.type === 'text').map((b) => b.text).join(''));
     } catch (e) { throw { code: codice(e) }; }
-  },
-};
+}
