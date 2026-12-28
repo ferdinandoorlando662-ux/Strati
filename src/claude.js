@@ -37,6 +37,7 @@ const base64 = (blob) => new Promise((ok, no) => {
 // --- Gemini: stesso schema, chiamato direttamente. La chiave va nell'intestazione, mai nell'indirizzo. ---
 const G = 'https://generativelanguage.googleapis.com/v1beta/models/';
 const RISERVA = 'gemini-3.5-flash-lite';
+let lento = 0; // ultima volta in cui il modello principale è arrivato secondo
 async function google(key, percorso, corpo, signal, attesa = 60_000) {
   const stop = AbortSignal.timeout(attesa);
   let r;
@@ -87,21 +88,38 @@ async function gemini(key, model, prompt, { images, signal, effort, schema }) {
     maxOutputTokens: 16000, thinkingConfig: { thinkingLevel: effort.toUpperCase() },
     ...(schema && { responseMimeType: 'application/json', responseJsonSchema: schema }),
   } };
-  let r;
-  const t0 = Date.now(), segna = (m) => { window.Strati.tempo = { s: Math.round((Date.now() - t0) / 1000), riserva: m !== model }; };
-  // se il modello principale non risponde in tempo si passa a quello leggero
-  try { r = await google(key, model + ':generateContent', corpo, signal, 45_000); segna(model); }
-  catch (e) {
-    // limite raggiunto, modello occupato o ritirato: si prova quello leggero, che ha un limite suo
-    if (!['quota', 'pieno', 'modello'].includes(e.code) || model === RISERVA) throw e;
-    try { r = await google(key, RISERVA + ':generateContent', corpo, signal); segna(RISERVA); }
-    catch (e2) { throw e2.code === 'cancelled' ? e2 : e; }
-  }
-  const c = r?.candidates?.[0];
-  if (c?.finishReason !== 'STOP') throw { code: 'altro' };
-  const testo = (c.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('');
-  if (!schema) return testo;
-  try { return JSON.parse(testo); } catch { throw { code: 'altro' }; }
+  const t0 = Date.now();
+  const prova = async (m, stop) => {
+    const r = await google(key, m + ':generateContent', corpo, signal ? AbortSignal.any([signal, stop]) : stop);
+    const c = r?.candidates?.[0];
+    if (c?.finishReason !== 'STOP') throw { code: 'altro' };
+    const testo = (c.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('');
+    if (!schema) return testo;
+    try { return JSON.parse(testo); } catch { throw { code: 'altro' }; }
+  };
+  // Se il modello principale tarda, si interroga anche quello di riserva: vale la prima risposta buona.
+  return new Promise((si, no) => {
+    const A = new AbortController(), B = new AbortController();
+    let errA, errB, partita = false, finito = false, timer;
+    const chiudi = (f, v) => { if (finito) return; finito = true; clearTimeout(timer); A.abort(); B.abort(); f(v); };
+    const vince = (riserva) => (v) => {
+      if (finito) return;
+      if (riserva) lento = Date.now(); else lento = 0;
+      window.Strati.tempo = { s: Math.round((Date.now() - t0) / 1000), riserva };
+      chiudi(si, v);
+    };
+    const riserva = () => {
+      if (partita || finito || model === RISERVA) return;
+      partita = true;
+      prova(RISERVA, B.signal).then(vince(true), (e) => { errB = e; if (errA) chiudi(no, errA); });
+    };
+    prova(model, A.signal).then(vince(false), (e) => {
+      errA = e;
+      if (!['quota', 'pieno', 'modello', 'altro'].includes(e.code) || model === RISERVA || errB) return chiudi(no, e);
+      riserva();
+    });
+    if (Date.now() - lento < 600_000) riserva(); else timer = setTimeout(riserva, 6_000);
+  });
 }
 
 window.Strati = {
