@@ -14,15 +14,29 @@ const mealNow=()=>{const h=new Date().getHours()+new Date().getMinutes()/60;retu
 const uid=()=>'v'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 
 /* --- archivio: tutto sul telefono --- */
-let prof=null,day=today(),lastToday=day,items=new Map();
+const mem={};let prof=null,day=today(),lastToday=day,items=new Map();
 const loaded=true,late=false;
 const read=()=>{let L={};try{L=JSON.parse(localStorage.strati||'{}')}catch{}items=new Map(Object.entries(L.items||{}));prof=L.prof||null};read();
-const save_=()=>{try{localStorage.strati=JSON.stringify({items:Object.fromEntries(items),prof});draw()}catch{toast('Non sono riuscito a salvare: lo spazio è pieno.')}};
-const store={put(i,o){items.set(i,o);save_()},del(i){items.delete(i);save_()},prof(p){prof=p;save_()}},ready=Promise.resolve();
+// seconda copia in IndexedDB: se il telefono svuota una delle due memorie, resta l'altra
+const idb=new Promise((ok,no)=>{const r=indexedDB.open('strati',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});idb.catch(()=>{});
+const kv=async(k,v)=>{const d=await idb;return new Promise((ok,no)=>{const t=d.transaction('kv',v===undefined?'readonly':'readwrite'),s=t.objectStore('kv'),r=v===undefined?s.get(k):v===null?s.delete(k):s.put(v,k);t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)})};
+const scrivi=async(k,v)=>{let a=true;try{v===null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch{a=false}const b=await kv(k,v).then(()=>true,()=>false);if(!a&&!b)throw{code:'memoria'}};
+const save_=()=>{draw();scrivi('strati',JSON.stringify({items:Object.fromEntries(items),prof})).catch(()=>toast('Non sono riuscito a salvare. Controlla lo spazio sul telefono.'))};
+const store={put(i,o){items.set(i,o);save_()},del(i){items.delete(i);save_()},prof(p){prof=p;save_()}},ready=(async()=>{
+  // recupera dalla seconda copia ciò che manca nella prima
+  const manca=k=>{try{return localStorage.getItem(k)===null}catch{return true}};
+  try{
+    for(const k of['stratiChiave','stratiModello']){const v=await kv(k);if(manca(k)){if(v){mem[k]=v;scrivi(k,v).catch(()=>{})}}else if(!v)await kv(k,localStorage.getItem(k))}
+    const v=await kv('strati');
+    if(manca('strati')){if(v){const L=JSON.parse(v);items=new Map([...Object.entries(L.items||{}),...items]);prof=prof||L.prof||null;save_()}}else if(!v)await kv('strati',localStorage.strati);
+  }catch{}
+  draw();
+})();
 addEventListener('storage',e=>{if(e.key==='strati'){read();draw()}});
 navigator.storage?.persist?.().catch(()=>{});
 // chiave e modello stanno a parte: non finiscono mai nel backup
-const cfg={get k(){try{return localStorage.stratiChiave||''}catch{return''}},get m(){try{return localStorage.stratiModello||'claude-opus-5-6'}catch{return'claude-opus-5-6'}}};
+const leggi=k=>{try{return localStorage.getItem(k)||mem[k]||''}catch{return mem[k]||''}};
+const cfg={get k(){return leggi('stratiChiave')},get m(){return leggi('stratiModello')||'claude-opus-5-6'}};
 
 const put=async(i,o)=>{await ready;return store.put(i,o)},del=async i=>{await ready;return store.del(i)};
 
@@ -164,7 +178,7 @@ function clean(m,base){
   const n=Math.max(-30,Math.min(0,Math.round(+m.giorno||0)));
   return{d:add(base,n),m:MEALS.includes(m.pasto)?m.pasto:mealNow(),t:Date.now(),nome:String(m.nome||voci[0].n).slice(0,90),voci,dubbio:q?.q&&o.length>1?{q:String(q.q).slice(0,140),o}:null};
 }
-const ERR={none:'Prima collega Claude con la tua chiave: tocca «Impostazioni» in alto.',chiave:'La chiave non è valida o è stata revocata. Controllala nelle impostazioni.',credito:'Il credito API è finito. Ricaricalo su platform.claude.com.',rate_limited:'Troppe richieste, o limite di spesa raggiunto. Riprova tra un po’.',pieno:'Claude è sovraccarico in questo momento. Riprova tra poco.',modello:'La tua chiave non può usare questo modello. Scegline un altro nelle impostazioni.',offline:'Non c’è connessione. Riprova quando torna.'};
+const ERR={memoria:'Il telefono non mi lascia salvare la chiave. Se sei in navigazione privata, apri Strati dalla sua icona.',none:'Prima collega Claude con la tua chiave: tocca «Impostazioni» in alto.',chiave:'La chiave non è valida o è stata revocata. Controllala nelle impostazioni.',credito:'Il credito API è finito. Ricaricalo su platform.claude.com.',rate_limited:'Troppe richieste, o limite di spesa raggiunto. Riprova tra un po’.',pieno:'Claude è sovraccarico in questo momento. Riprova tra poco.',modello:'La tua chiave non può usare questo modello. Scegline un altro nelle impostazioni.',offline:'Non c’è connessione. Riprova quando torna.'};
 async function ask(prompt,{images,signal}={}){if(!cfg.k)throw{code:'none'};return window.Strati.stima(cfg.k,cfg.m,prompt,{images,signal,colori:Object.keys(PAL)})}
 async function run(p){
   p.err=null;p.ctl=new AbortController();draw();
@@ -280,16 +294,17 @@ function setSheet(){
   cur=null;
   dlg.innerHTML=`<div class="dh"><h2>Impostazioni</h2><button class="link" data-x>Chiudi</button></div>
   <h3>Claude</h3>${cfg.k?'':`<ol><li>Entra su <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a> e aggiungi un po’ di credito.</li><li>Imposta un limite di spesa mensile basso.</li><li>Crea una chiave solo per Strati e incollala qui.</li></ol>`}
-  <form id="kf" class="f"><label class="w">Chiave API<input id="ak" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${cfg.k?'Salvata, finisce con '+esc(cfg.k.slice(-4)):'sk-ant-…'}"></label>
+  <form id="kf" class="f">${cfg.k?`<p class="ok w"><b>Chiave collegata</b>Finisce con ${esc(cfg.k.slice(-4))}. Non devi reinserirla.</p>`:""}<label class="w">${cfg.k?"Cambia chiave":"Chiave API"}<input id="ak" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${cfg.k?'Lascia vuoto per tenere questa':'sk-ant-…'}"></label>
   <label class="w">Modello<select id="am"><option value="claude-opus-5-6">Più preciso (Opus 5.6)</option><option value="claude-sonnet-5-6">Più economico (Sonnet 5.6)</option></select></label><button class="go w" style="margin:0">Salva e prova</button><p class="note w" id="kn" role="status" style="margin:0">La chiave resta su questo telefono e viene mandata solo ad Anthropic. Foto e testi vanno ad Anthropic per la stima.</p></form>
   ${cfg.k?'<button class="link" data-kdel>Togli la chiave da questo telefono</button>':''}
   <h3>Diario</h3><p class="note" style="margin:0">Il diario sta solo su questo telefono. Se elimini l’app dalla schermata Home lo perdi, quindi salva una copia ogni tanto.</p>
   <button class="go" data-exp>Salva una copia</button>
   <form id="bf" style="margin-top:18px"><label class="note">Importa: incolla qui il diario copiato<textarea id="kb"></textarea></label><button class="go" style="margin-top:8px">Importa</button></form>
-  <label class="note" style="display:block">Oppure scegli il file di una copia<input type="file" id="bi" accept=".json,application/json" style="display:block;margin-top:8px;font-size:16px"></label><p class="note" id="bn" role="status"></p>`;
+  <label class="note" style="display:block">Oppure scegli il file di una copia<input type="file" id="bi" accept=".json,application/json" style="display:block;margin-top:8px;font-size:16px"></label><p class="note" id="bn" role="status"></p><p class="note" id="st"></p>`;
+  (async()=>{const app=navigator.standalone||matchMedia("(display-mode: standalone)").matches,p=await navigator.storage?.persisted?.().catch(()=>null);if($("st"))$("st").textContent=`Versione 3, aperta ${app?"come app":"nel browser"}, memoria ${p?"protetta":"non protetta"}, ${[...items.values()].filter(o=>o.voci).length} pasti salvati.${app?"":" Quello che salvi qui non compare nell’app sulla schermata Home."}`})();
   $('am').value=cfg.m;if(!$('am').value)$('am').selectedIndex=0;open();
   $('kf').onsubmit=async e=>{e.preventDefault();const k=$('ak').value.trim()||cfg.k,m=$('am').value,t=$('kn'),b=e.target.querySelector('button');if(!k)return t.textContent='Incolla la chiave.';
-    b.disabled=true;t.textContent='Provo la chiave';try{await window.Strati.prova(k,m);localStorage.stratiChiave=k;localStorage.stratiModello=m;dlg.close();draw();toast('Claude è collegato')}catch(x){t.textContent=ERR[x?.code]||'Non sono riuscito a provarla. Riprova.'}b.disabled=false};
+    b.disabled=true;t.textContent='Provo la chiave';try{await window.Strati.prova(k,m);mem.stratiChiave=k;mem.stratiModello=m;await scrivi('stratiChiave',k);await scrivi('stratiModello',m);dlg.close();draw();toast('Claude è collegato')}catch(x){t.textContent=ERR[x?.code]||'Non sono riuscito a provarla. Riprova.'}b.disabled=false};
   const imp=x=>{try{const n=merge(x);$('bn').textContent=n===1?'Importato 1 pasto.':`Importati ${n} pasti.`;$('kb').value=''}catch{$('bn').textContent='Non riconosco questa copia del diario.'}};
   $('bf').onsubmit=e=>{e.preventDefault();if($('kb').value.trim())imp($('kb').value)};
   $('bi').onchange=async e=>{const f=e.target.files[0];if(f)imp(await f.text())};
@@ -312,7 +327,7 @@ document.addEventListener('click',e=>{
   else if(d.ans){const c=structuredClone(items.get(d.ans)),a=c.dubbio?.o[d.n];if(a)c.voci[a.voce].g=a.g;c.dubbio=null;items.set(d.ans,c);put(d.ans,c);draw()}
   else if('x'in d)dlg.close();
   else if('idee'in d)idee();else if('set'in d)setSheet();else if('exp'in d)backup();
-  else if('kdel'in d){try{localStorage.removeItem('stratiChiave')}catch{}dlg.close();draw();toast('Chiave tolta')}
+  else if('kdel'in d){delete mem.stratiChiave;scrivi('stratiChiave',null).catch(()=>{});dlg.close();draw();toast('Chiave tolta')}
   else if('man'in d){cur=null;editV()}
   else if(cur&&items.has(cur)){const o=items.get(cur),c=structuredClone(o);
     if(d.st){const v=c.voci[d.st],s=v.g>=50?10:v.g>=15?5:1;v.g=Math.max(0,Math.round(v.g+s*d.by));c.dubbio=null;save(c)}
@@ -333,5 +348,10 @@ dlg.addEventListener('close',()=>{cur=null});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)return;const T=today();if(T!==lastToday){if(day===lastToday)day=T;lastToday=T}draw()});
 
 sync();draw();
-if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker'in navigator){
+  // quando arriva una versione nuova si ricarica da sola, ma mai mentre stai facendo qualcosa
+  let nuova=false;const prima=!!navigator.serviceWorker.controller,cambia=()=>{if(nuova&&!dlg.open&&!pend.length&&!rec&&!chiedo&&!$('txt').value)location.reload()};
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(prima){nuova=true;cambia()}});
+  navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>document.addEventListener('visibilitychange',()=>{if(!document.hidden){cambia();r.update().catch(()=>{})}})).catch(()=>{});
+}
 }
