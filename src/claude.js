@@ -9,7 +9,7 @@ const schema = (colori) => obj({
     giorno: { type: 'integer' },
     pasto: { type: 'string', enum: ['colazione', 'pranzo', 'cena', 'spuntino'] },
     nome: t,
-    voci: { type: 'array', items: obj({ n: t, g: n, kcal: n, p: n, c: n, f: n, fi: n, z: n, s: n, sale: n, col: { type: 'string', enum: colori } }) },
+    voci: { type: 'array', items: obj({ n: t, t: { type: 'integer' }, et: { type: 'boolean' }, g: n, kcal: n, p: n, c: n, f: n, fi: n, z: n, s: n, sale: n, col: { type: 'string', enum: colori } }) },
     dubbio: { anyOf: [obj({ q: t, o: { type: 'array', items: obj({ t, voce: { type: 'integer' }, g: n }) } }), { type: 'null' }] },
   }) },
   acqua_ml: n,
@@ -57,6 +57,29 @@ async function google(key, percorso, corpo, signal) {
     : r.status === 403 || r.status === 404 ? 'modello'
     : r.status >= 500 ? 'pieno' : 'altro' };
 }
+const estrai = (testo) => { try { return JSON.parse(testo.slice(testo.indexOf('{'), testo.lastIndexOf('}') + 1)); } catch { throw { code: 'vuoto' }; } };
+// ricerca su internet: niente schema, perché non sempre si combina con lo strumento di ricerca
+async function cerca(key, model, prompt) {
+  if (model.startsWith('gemini')) {
+    const r = await google(key, model + ':generateContent', { contents: [{ role: 'user', parts: [{ text: prompt }] }], tools: [{ googleSearch: {} }],
+      generationConfig: { maxOutputTokens: 16000, thinkingConfig: { thinkingLevel: 'LOW' } } });
+    const c = r?.candidates?.[0], fonti = (c?.groundingMetadata?.groundingChunks || []).map((x) => x.web).filter((w) => w?.uri);
+    if (c?.finishReason !== 'STOP' || !fonti.length) throw { code: 'vuoto' }; // senza pagine consultate non è una ricerca
+    const d = estrai((c.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join(''));
+    // l'indirizzo scritto dal modello può essere sbagliato: vale quello delle pagine davvero consultate
+    for (const a of Array.isArray(d.alimenti) ? d.alimenti : []) {
+      const f = fonti.find((w) => w.title && String(a.url).includes(w.title)) || (fonti.length === 1 ? fonti[0] : null);
+      a.url = f?.uri; a.sito = f?.title;
+    }
+    return d;
+  }
+  try {
+    const r = await client(key).beta.messages.create({ model, max_tokens: 16000, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default', output_config: { effort: 'low' },
+      tools: [{ type: 'web_search_20260318', name: 'web_search', max_uses: 3 }], messages: [{ role: 'user', content: prompt }] });
+    if (r.stop_reason !== 'end_turn') throw { code: 'vuoto' };
+    return estrai(r.content.filter((b) => b.type === 'text').map((b) => b.text).join(''));
+  } catch (e) { throw { code: codice(e) }; }
+}
 async function gemini(key, model, prompt, { images, signal, effort, schema }) {
   const parts = [{ text: prompt }];
   if (images) parts.unshift({ inlineData: { mimeType: 'image/jpeg', data: await base64(images) } });
@@ -80,6 +103,7 @@ async function gemini(key, model, prompt, { images, signal, effort, schema }) {
 }
 
 window.Strati = {
+  cerca,
   async prova(key, model) {
     if (model.startsWith('gemini')) {
       // una richiesta vera e minima: scopre subito anche blocchi per paese o modello

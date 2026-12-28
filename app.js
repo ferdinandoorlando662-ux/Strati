@@ -159,21 +159,55 @@ const go=d=>{chiedoErr='';day=d>today()?today():d;draw();document.querySelector(
 
 /* --- stime --- */
 let pend=[];
+// tabella ufficiale: l'AI sceglie la riga, i valori li mette l'app
+const TB=window.TAB||[],TI=new Map(TB.map((r,i)=>[r[0],i+1])),TN=new Map(TB.map(r=>[r[1].toLowerCase(),r])),TK=['kcal','p','c','f','fi','z','s','sale'];
+const daTab=(v,r)=>{TK.forEach((k,i)=>{if(r[i+2]!=null)v[k]=r[i+2]});v.t=r[0];delete v.et;return v};
+// l'origine di un valore si conserva quando la voce viene importata o ricreata uguale
+const origine=(v,s)=>{if(!s)return v;if(TI.has(s.t)){v.t=s.t;delete v.et}else if(s.et===true||s.et==='mano')v.et=s.et;else if(s.et==='web'){v.et='web';v.sito=String(s.sito||'').slice(0,60);if(/^https:\/\//.test(s.url))v.url=String(s.url).slice(0,1500)}return v};
+// ciò che manca in tabella si cerca su internet; se non si trova nulla di credibile resta la stima
+async function cercaWeb(id,nuovo){
+  const o=items.get(id)||nuovo,da=(o?.voci||[]).map((v,i)=>({i,v})).filter(x=>!x.v.t&&!x.v.et&&x.v.g>0).slice(0,5);if(!da.length)return;
+  let r;try{r=await trova(`Cerca su internet i valori nutrizionali per 100 g (o 100 ml) di questi alimenti: ${JSON.stringify(da.map(x=>({i:x.i,alimento:x.v.n})))}
+Preferisci il sito del produttore, poi banche dati nutrizionali. Usa solo numeri letti davvero in una pagina trovata; se non li trovi, "trovato" è false. Non inventare.
+Rispondi solo con JSON: {"alimenti":[{"i":0,"trovato":true,"kcal":0,"p":0,"c":0,"f":0,"fi":null,"z":null,"s":null,"sale":null,"url":"https://pagina-usata"}]}
+p proteine, c carboidrati, f grassi, fi fibre, z zuccheri, s grassi saturi, sale: grammi per 100 g. null se la pagina non lo riporta.`)}catch{return}
+  const O=items.get(id);if(!O)return;const c=structuredClone(O);let n=0;
+  for(const x of Array.isArray(r?.alimenti)?r.alimenti:[]){
+    const q=da.find(y=>y.i===x?.i),v=c.voci[x?.i],ok=['kcal','p','c','f'].every(k=>typeof x?.[k]==='number'&&x[k]>=0&&x[k]<=(k==='kcal'?900:100));
+    if(!q||x.trovato!==true||!ok||!v||v.n!==q.v.n||v.t||v.et||!/^https:\/\//.test(x.url))continue;
+    const e=4*x.p+4*x.c+9*x.f;if(e>x.kcal*1.3+25||x.p+x.c+x.f>102)continue; // numeri che non tornano tra loro
+    for(const k of N)if(typeof x[k]==='number'&&x[k]>=0&&x[k]<=(k==='kcal'?900:100))v[k]=x[k];
+    let sito=x.sito;if(!sito)try{sito=new URL(x.url).hostname.replace(/^www\./,'')}catch{continue}
+    v.z=Math.min(v.z,v.c);v.s=Math.min(v.s,v.f);v.et='web';v.url=String(x.url).slice(0,1500);v.sito=String(sito).slice(0,60);n++;
+  }
+  if(!n)return;const giu=cur===id&&dlg.open&&$('fix')&&!dlg.contains(document.activeElement?.closest('input,select'));
+  items.set(id,c);put(id,c);draw();if(giu)sheet(id);toast(n===1?'Valori trovati su internet':`Valori di ${n} alimenti trovati su internet`);
+}
+const perAI=o=>o.voci.map(v=>({...v,t:TI.get(v.t)||0,et:!!v.et}));
+const fonte=v=>v.t?'tabella Ciqual':v.et==='web'?'da '+(v.sito||'internet'):v.et==='mano'?'inserito a mano':v.et?'dall’etichetta':'stima dell’AI';
 const FORMATO=`Rispondi solo con JSON, in questa forma:
-{"pasti":[{"giorno":0,"pasto":"colazione|pranzo|cena|spuntino","nome":"Pasta al pomodoro","voci":[{"n":"Spaghetti cotti","g":200,"kcal":150,"p":5.3,"c":30,"f":0.9,"fi":1.8,"z":0.6,"s":0.2,"sale":0.01,"col":"limone"}],"dubbio":{"q":"Quanto olio c'era?","o":[{"t":"Un filo","voce":2,"g":5},{"t":"Un cucchiaio","voce":2,"g":10}]}}],"acqua_ml":0,"errore":""}
+{"pasti":[{"giorno":0,"pasto":"colazione|pranzo|cena|spuntino","nome":"Pasta al pomodoro","voci":[{"n":"Spaghetti cotti","t":${TI.get(9811)||0},"et":false,"g":200,"kcal":150,"p":5.3,"c":30,"f":0.9,"fi":1.8,"z":0.6,"s":0.2,"sale":0.01,"col":"limone"}],"dubbio":{"q":"Quanto olio c'era?","o":[{"t":"Un filo","voce":2,"g":5},{"t":"Un cucchiaio","voce":2,"g":10}]}}],"acqua_ml":0,"errore":""}
 Regole:
 - "voci" sono i singoli ingredienti, compresi quelli nascosti (olio, burro, zucchero, salse, formaggio grattugiato). "g" sono i grammi mangiati (per i liquidi, ml).
-- kcal, p (proteine), c (carboidrati senza fibre), f (grassi), fi (fibre), z (zuccheri), s (grassi saturi) e sale sono SEMPRE per 100 g della voce, nello stato indicato (cotto o crudo), secondo le tabelle italiane CREA o l'etichetta. Se la persona dice i grammi di pasta o riso senza precisare, sono a crudo.
+- kcal, p (proteine), c (carboidrati senza fibre), f (grassi), fi (fibre), z (zuccheri), s (grassi saturi) e sale sono SEMPRE per 100 g della voce, nello stato indicato (cotto o crudo), con valori realistici. Se la persona dice i grammi di pasta o riso senza precisare, sono a crudo.
 - Se manca la quantità usa una porzione italiana normale. Non stimare al ribasso: i condimenti contano.
+- "t" è il numero della riga della TABELLA UFFICIALE qui sotto che corrisponde alla voce: i valori nutrizionali li prende l'app da lì. Cercala per ogni voce. Scegli lo stesso alimento nello stesso stato (crudo, cotto, sgocciolato) a cui si riferiscono i grammi; va bene anche una riga generica equivalente. Un piatto cucinato va scomposto nei suoi ingredienti; usa la riga del piatto intero solo se è comprato pronto, mangiato fuori o non scomponibile, e allora non aggiungere i suoi ingredienti. Se nessuna riga corrisponde davvero metti 0: non forzare un alimento diverso.
+- "et": true solo se i valori sono letti da un'etichetta in foto o detti dalla persona; in quel caso "t" è 0 e i valori sono quelli. Altrimenti false.
 - "col" è il colore dell'ingrediente, scelto tra: ${Object.keys(PAL).join(', ')}.
 - "nome" breve, in italiano, senza quantità. Un pasto per ogni momento della giornata citato; cibi mangiati insieme stanno nello stesso pasto.
 - "giorno": 0 per il giorno di riferimento, -1 per il giorno prima, e così via. Mai positivo.
 - "dubbio" solo se una quantità incerta sposta di oltre 60 kcal: una domanda breve, 2 o 3 risposte con l'indice della voce (da 0) e i suoi grammi. Altrimenti null.
 - "acqua_ml": acqua bevuta, se citata. L'acqua non va tra le voci.
-- Se non c'è nulla da mangiare o bere, "pasti" vuoto ed "errore" con una frase breve.`;
+- Se non c'è nulla da mangiare o bere, "pasti" vuoto ed "errore" con una frase breve.
+TABELLA UFFICIALE (numero nome):
+${TB.map((r,i)=>i+1+' '+r[1]).join('\n')}`;
 const num=(x,max)=>Math.min(max,Math.max(0,Number(x)||0));
 function clean(m,base){
-  const voci=(Array.isArray(m?.voci)?m.voci:[]).slice(0,30).map(v=>{const o={n:String(v.n||'Ingrediente').slice(0,80),g:Math.round(num(v.g,5000)*10)/10,col:PAL[v.col]?v.col:'pane'};for(const k of N)o[k]=num(v[k],k==='kcal'?900:100);o.z=Math.min(o.z,o.c);o.s=Math.min(o.s,o.f);return o});
+  const voci=(Array.isArray(m?.voci)?m.voci:[]).slice(0,30).map(v=>{const o={n:String(v.n||'Ingrediente').slice(0,80),g:Math.round(num(v.g,5000)*10)/10,col:PAL[v.col]?v.col:'pane'};for(const k of N)o[k]=num(v[k],k==='kcal'?900:100);o.z=Math.min(o.z,o.c);o.s=Math.min(o.s,o.f);
+    const r=v.et===true?null:TB[Math.round(+v.t)-1];
+    // se la riga scelta è lontanissima dalla stima è quasi certo uno scambio: meglio dichiararla stima
+    if(r&&!(Math.abs(r[2]-o.kcal)>80&&(r[2]>o.kcal*2.2||o.kcal>r[2]*2.2)))daTab(o,r);else if(v.et===true)o.et=true;
+    return o});
   if(!voci.length)return null;
   const q=m.dubbio,o=(Array.isArray(q?.o)?q.o:[]).filter(a=>voci[a?.voce]&&a.t).slice(0,3).map(a=>({t:String(a.t).slice(0,40),voce:+a.voce,g:num(a.g,5000)}));
   const n=Math.max(-30,Math.min(0,Math.round(+m.giorno||0)));
@@ -181,6 +215,11 @@ function clean(m,base){
 }
 const ERR={memoria:'Il telefono non mi lascia salvare la chiave. Se sei in navigazione privata, apri Strati dalla sua icona.',none:'Prima collega la tua chiave: tocca «Impostazioni» in alto.',quota:'Hai finito le richieste gratuite di Gemini per ora. Riprova tra un minuto; se non va, il limite giornaliero riparte domattina.',paese:'Google non offre Gemini gratis per questa chiave nel tuo paese.',chiave:'La chiave non è valida o è stata revocata. Controllala nelle impostazioni.',credito:'Questa chiave Claude non ha credito API, che è separato dall’abbonamento. Nelle impostazioni puoi passare a Gemini.',rate_limited:'Troppe richieste, o limite di spesa raggiunto. Riprova tra un po’.',pieno:'Claude è sovraccarico in questo momento. Riprova tra poco.',modello:'La tua chiave non può usare questo modello. Scegline un altro nelle impostazioni.',offline:'Non c’è connessione. Riprova quando torna.'};
 async function ask(prompt,{images,signal}={}){if(!cfg.k)throw{code:'none'};return window.Strati.stima(cfg.k,cfg.m,prompt,{images,signal,colori:Object.keys(PAL)})}
+// se il servizio rifiuta la ricerca (spesso il piano gratuito non la comprende) non si riprova fino a domani
+async function trova(prompt){
+  const no='stratiNoRicerca';if(!cfg.k||leggi(no)===today()+cfg.ai)throw{};
+  try{return await window.Strati.cerca(cfg.k,cfg.m,prompt)}catch(e){if(['quota','modello','rate_limited','altro'].includes(e?.code)){mem[no]=today()+cfg.ai;try{localStorage.setItem(no,mem[no])}catch{}}throw e}
+}
 async function run(p){
   p.err=null;p.ctl=new AbortController();draw();
   try{
@@ -192,8 +231,8 @@ ${FORMATO}`,{signal:p.ctl.signal,cache:false,...(p.img?{images:p.img}:{})});
     if(p.ctl.signal.aborted)return;
     const out=(Array.isArray(r?.pasti)?r.pasti:[]).slice(0,12).map(m=>clean(m,p.d)).filter(Boolean),w=num(r?.acqua_ml,6000);
     if(!out.length&&!w){p.err=String(r?.errore||'Non ho capito cosa hai mangiato. Prova con altre parole.').slice(0,200);return draw()}
-    drop(p);
-    out.forEach((o,n)=>{o.t+=n;if(p.img)o.foto=true;put(uid(),o)});if(w)water(w,p.d);
+    drop(p);const nuovi=[];
+    out.forEach((o,n)=>{o.t+=n;if(p.img)o.foto=true;const id=uid();put(id,o);nuovi.push([id,o])});nuovi.forEach(x=>cercaWeb(...x));if(w)water(w,p.d);
     toast(out.length?`Segnato: ${out.length===1?out[0].nome:out.length+' pasti'}, ${nf(sumV(out.flatMap(o=>o.voci)).kcal)} kcal`:'Acqua segnata');
   }catch(e){if(e?.code==='cancelled')return;p.err=ERR[e?.code]||'La stima non è arrivata. Riprova.';draw()}
 }
@@ -241,8 +280,8 @@ function sheet(i){
   const o=items.get(i);if(!o)return dlg.close();cur=i;const s=sumV(o.voci);
   dlg.innerHTML=`<div class="dh"><h2>${esc(o.nome)}</h2><button class="link" data-x>Chiudi</button></div>
   <div class="tot">${N.map(k=>`<div>${NN[k]}<b>${nf(s[k],k==='kcal'?0:1)}${k==='kcal'?'':' g'}</b></div>`).join('')}</div>
-  ${o.voci.map((v,n)=>`<div class="ing"><u style="background:${col(v.col)}"></u><button class="nm" data-ed="${n}">${esc(v.n)}<small>${nf(v.kcal*v.g/100)} kcal</small></button><div class="step"><button data-st="${n}" data-by="-1" aria-label="Meno ${esc(v.n)}">−</button><input id="g${n}" data-g="${n}" inputmode="decimal" value="${nf(v.g,1).replace(/\./g,'')}" aria-label="Grammi di ${esc(v.n)}"><button data-st="${n}" data-by="1" aria-label="Più ${esc(v.n)}">+</button></div></div>`).join('')}
-  <p class="note">Quantità in grammi. Tocca un nome per cambiarne i valori.${o.foto?' Stima da foto: olio e condimenti sono la parte più incerta.':''}</p>
+  ${o.voci.map((v,n)=>`<div class="ing"><u style="background:${col(v.col)}"></u><button class="nm" data-ed="${n}">${esc(v.n)}<small>${nf(v.kcal*v.g/100)} kcal, ${fonte(v)}</small></button><div class="step"><button data-st="${n}" data-by="-1" aria-label="Meno ${esc(v.n)}">−</button><input id="g${n}" data-g="${n}" inputmode="decimal" value="${nf(v.g,1).replace(/\./g,'')}" aria-label="Grammi di ${esc(v.n)}"><button data-st="${n}" data-by="1" aria-label="Più ${esc(v.n)}">+</button></div></div>`).join('')}
+  <p class="note">Quantità in grammi. Tocca un nome per cambiarne i valori o scegliere un altro alimento dalla tabella.${o.foto?' Stima da foto: olio e condimenti sono la parte più incerta.':''}</p>
   <form id="fixf"><input id="fix" placeholder="Correggi a parole: era senza burro" aria-label="Correggi a parole" enterkeyhint="send"><p class="note" id="fixs" role="status" hidden></p></form>
   <div class="f" style="margin-top:12px"><label>Pasto<select id="mm">${MEALS.map(m=>`<option value="${m}" ${m===o.m?'selected':''}>${MN[m]}</option>`).join('')}</select></label><label>Giorno<input type="date" id="md" value="${o.d}" max="${today()}"></label></div>
   <div class="acts"><button class="link" data-new>Aggiungi ingrediente</button><button class="link" data-rep>Ripeti oggi</button><button class="link" data-del>Elimina</button></div>`;
@@ -250,9 +289,12 @@ function sheet(i){
 }
 function editV(n){
   const o=cur&&items.get(cur),v=o?.voci[n]||{n:'',g:100};
-  dlg.innerHTML=`<div class="dh"><h2>${o?.voci[n]?'Modifica valori':'A mano'}</h2><button class="link" data-x>Chiudi</button></div><form id="vf" class="f"><label class="w">Nome<input id="vn" value="${esc(v.n)}" required maxlength="80"></label><label class="w">Grammi mangiati<input id="vg" inputmode="decimal" value="${String(v.g).replace('.',',')}" required></label><p class="note w" style="margin:0">Valori per 100 g, come sull’etichetta</p>${N.map(k=>`<label>${NN[k]}${k==='kcal'?' (kcal)':' (g)'}<input id="v${k}" inputmode="decimal" value="${v[k]!=null?String(v[k]).replace('.',','):''}"></label>`).join('')}<button class="go w">Salva</button></form>${o?.voci.length>1&&o.voci[n]?`<button class="link" data-rm="${n}">Togli questo ingrediente</button>`:''}`;
+  dlg.innerHTML=`<div class="dh"><h2>${o?.voci[n]?'Modifica valori':'A mano'}</h2><button class="link" data-x>Chiudi</button></div><form id="vf" class="f"><label class="w">Nome<input id="vn" list="tl" value="${esc(v.n)}" required maxlength="80" autocomplete="off" placeholder="Scrivi e scegli dalla tabella"><datalist id="tl">${TB.map(r=>`<option value="${esc(r[1])}">`).join('')}</datalist></label><label class="w">Grammi mangiati<input id="vg" inputmode="decimal" value="${String(v.g).replace('.',',')}" required></label><p class="note w" style="margin:0"><span id="vs"></span> <a id="vl" target="_blank" rel="noopener noreferrer" hidden></a></p>${N.map(k=>`<label>${NN[k]}${k==='kcal'?' (kcal)':' (g)'}<input id="v${k}" inputmode="decimal" value="${v[k]!=null?String(v[k]).replace('.',','):''}"></label>`).join('')}<button class="go w">Salva</button></form>${o?.voci.length>1&&o.voci[n]?`<button class="link" data-rm="${n}">Togli questo ingrediente</button>`:''}`;
   open();
-  $('vf').onsubmit=e=>{e.preventDefault();const w={n:$('vn').value.trim(),g:pn($('vg').value,5000),col:v.col||'pane'};for(const k of N)w[k]=pn($('v'+k).value,k==='kcal'?900:100);
+  let T=v.t,et=v.et;const leggo=()=>Object.fromEntries(N.map(k=>[k,pn($('v'+k).value,k==='kcal'?900:100)]));let base=leggo();
+  const dico=()=>{const r=T&&TB[TI.get(T)-1],m=r?N.filter(k=>r[TK.indexOf(k)+2]==null).map(k=>NN[k].toLowerCase()):[];$('vl').hidden=!!r||!$('vn').value.trim();$('vl').textContent=et==='web'&&v.url?'Apri la pagina usata':'Cerca i valori su Google';$('vl').href=et==='web'&&v.url?v.url:'https://www.google.com/search?q='+encodeURIComponent($('vn').value.trim()+' valori nutrizionali 100 g');$('vs').textContent='Valori per 100 g'+(r?`, dalla tabella Ciqual: ${r[1]}.${m.length?` Non presenti in tabella: ${m.join(', ')}.`:''}`:et==='web'?', trovati su internet.':n!=null&&v.n&&!et?', stimati dall’AI.':', come sull’etichetta.')};dico();
+  $('vn').oninput=()=>{const r=TN.get($('vn').value.trim().toLowerCase());if(!r)return dico();TK.forEach((k,i)=>{$('v'+k).value=r[i+2]==null?'':String(r[i+2]).replace('.',',')});T=r[0];et=undefined;base=leggo();dico()};
+  $('vf').onsubmit=e=>{e.preventDefault();const w={n:$('vn').value.trim(),g:pn($('vg').value,5000),col:v.col||'pane',...leggo()};if(N.some(k=>w[k]!==base[k])||n==null&&!T)w.et='mano';else if(T)w.t=T;else if(et)origine(w,v);
     if(o){const c=structuredClone(o);n==null?c.voci.push(w):c.voci[n]=w;c.dubbio=null;save(c)}else{put(uid(),{d:day,m:mealNow(),t:Date.now(),nome:w.n,voci:[w],dubbio:null});dlg.close()}};
 }
 const pn=(s,m)=>num(String(s).replace(',','.'),m);
@@ -287,7 +329,7 @@ function merge(txt){
   const L=JSON.parse(txt);if(!L||typeof L.items!=='object'||!L.items)throw 0;let n=0;
   for(const[i,o]of Object.entries(L.items)){if(!o||!day_.test(o.d))continue;
     if(i.startsWith('acqua-')){items.set('acqua-'+o.d,{d:o.d,ml:num(o.ml,20000)});continue}
-    const c=clean({voci:o.voci,nome:o.nome,pasto:o.m,dubbio:o.dubbio},o.d);if(!c)continue;c.t=num(o.t,9e15);if(o.foto)c.foto=true;items.set(i.slice(0,60),c);n++}
+    const c=clean({voci:o.voci,nome:o.nome,pasto:o.m,dubbio:o.dubbio},o.d);if(!c)continue;c.t=num(o.t,9e15);c.voci.forEach((v,j)=>origine(v,o.voci[j]));if(o.foto)c.foto=true;items.set(i.slice(0,60),c);n++}
   const g=L.prof?.g;if(g&&!prof){const u=L.prof.u;prof={g:Object.fromEntries(GF.map(k=>[k,num(g[k],9000)||DEF[k]])),u:u?{sesso:u.sesso==='f'?'f':'m',eta:num(u.eta,120),alt:num(u.alt,250),peso:num(u.peso,400),att:num(u.att,2)||1.2,fine:['meno','piu'].includes(u.fine)?u.fine:'pari'}:null}}
   save_();return n;
 }
@@ -301,11 +343,12 @@ function setSheet(M=cfg.m){
   <label class="w">${K?'Cambia chiave':'Chiave '+chi(M)}<input id="ak" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${K?'Lascia vuoto per tenere questa':G?'Incolla la chiave di Google':'sk-ant-…'}"></label>
   <button class="go w" style="margin:0">Salva e prova</button><p class="note w" id="kn" role="status" style="margin:0">La chiave resta su questo telefono e viene mandata solo a ${G?'Google':'Anthropic'}, insieme a foto e testi da stimare.${G?' Con il piano gratuito Google può usarli per migliorare i suoi prodotti: evita foto con persone o documenti.':''}</p></form>
   ${K?`<button class="link" data-kdel="${posto(M)}">Togli la chiave da questo telefono</button>`:''}
+  <h3>Valori nutrizionali</h3><p class="note" style="margin:0">Dalla <a href="https://doi.org/10.5281/zenodo.17550133" target="_blank" rel="noopener">tabella Ciqual 2025</a> di Anses, l’agenzia francese per la sicurezza alimentare, licenza CC BY 4.0. Nomi tradotti e selezione di Strati. Ciò che manca viene cercato su internet, se il servizio scelto lo permette, oppure resta una stima: lo leggi sotto ogni ingrediente.</p>
   <h3>Diario</h3><p class="note" style="margin:0">Il diario sta solo su questo telefono. Se elimini l’app dalla schermata Home lo perdi, quindi salva una copia ogni tanto.</p>
   <button class="go" data-exp>Salva una copia</button>
   <form id="bf" style="margin-top:18px"><label class="note">Importa: incolla qui il diario copiato<textarea id="kb"></textarea></label><button class="go" style="margin-top:8px">Importa</button></form>
   <label class="note" style="display:block">Oppure scegli il file di una copia<input type="file" id="bi" accept=".json,application/json" style="display:block;margin-top:8px;font-size:16px"></label><p class="note" id="bn" role="status"></p><p class="note" id="st"></p>`;
-  (async()=>{const app=navigator.standalone||matchMedia("(display-mode: standalone)").matches,p=await navigator.storage?.persisted?.().catch(()=>null);if($("st"))$("st").textContent=`Versione 4, aperta ${app?"come app":"nel browser"}, memoria ${p?"protetta":"non protetta"}, ${[...items.values()].filter(o=>o.voci).length} pasti salvati.${app?"":" Quello che salvi qui non compare nell’app sulla schermata Home."}`})();
+  (async()=>{const app=navigator.standalone||matchMedia("(display-mode: standalone)").matches,p=await navigator.storage?.persisted?.().catch(()=>null);if($("st"))$("st").textContent=`Versione 5, aperta ${app?"come app":"nel browser"}, memoria ${p?"protetta":"non protetta"}, ${[...items.values()].filter(o=>o.voci).length} pasti salvati.${app?"":" Quello che salvi qui non compare nell’app sulla schermata Home."}`})();
   $('am').value=M;if(!$('am').value)$('am').selectedIndex=0;$('am').onchange=e=>setSheet(e.target.value);open();
   $('kf').onsubmit=async e=>{e.preventDefault();const m=$('am').value,k=$('ak').value.trim()||leggi(posto(m)),t=$('kn'),b=e.target.querySelector('button');if(!k)return t.textContent='Incolla la chiave.';if(G===k.startsWith('sk-'))return t.textContent=G?'Questa non è una chiave di Google. Copiala da Google AI Studio.':'Questa non è una chiave di Claude: deve iniziare con sk-ant-.';
     b.disabled=true;t.textContent='Provo la chiave';try{await window.Strati.prova(k,m);mem[posto(m)]=k;mem.stratiModello=m;await scrivi(posto(m),k);await scrivi('stratiModello',m);dlg.close();draw();toast(chi(m)+' è collegato')}catch(x){t.textContent=ERR[x?.code]||'Non sono riuscito a provarla. Riprova.'}b.disabled=false};
@@ -345,8 +388,8 @@ dlg.addEventListener('change',e=>{const o=cur&&items.get(cur);if(!o)return;const
   else if(e.target.id==='mm'){c.m=e.target.value;save(c)}else if(e.target.id==='md'&&e.target.value&&e.target.value<=today()){c.d=e.target.value;save(c)}});
 dlg.addEventListener('submit',async e=>{if(e.target.id!=='fixf')return;e.preventDefault();const t=$('fix').value.trim(),i=cur,s=$('fixs');if(!t||$('fix').disabled)return;
   const o=items.get(i),say=x=>{if(s.isConnected){s.textContent=x;s.hidden=!x;s.classList.toggle('work',x==='Rifaccio i conti')}};$('fix').disabled=true;say('Rifaccio i conti');
-  try{const r=await ask(`Correggi questa voce di un diario alimentare italiano.\nVoce attuale: ${JSON.stringify({pasto:o.m,nome:o.nome,voci:o.voci})}\nCorrezione della persona: ${JSON.stringify(t.slice(0,1000))}\nRestituisci un solo pasto, completo e corretto. Lascia invariato ciò che la correzione non tocca. "dubbio" null.\n${FORMATO}`,{cache:false});
-    const n=clean(r?.pasti?.[0],o.d);if(!n)throw{};const now=items.get(i);if(!now)return;const c={...now,nome:n.nome,voci:n.voci,m:n.m,dubbio:null};items.set(i,c);put(i,c);draw();if(dlg.open&&cur===i&&s.isConnected)sheet(i);toast('Corretto','Annulla',()=>put(i,o))}
+  try{const r=await ask(`Correggi questa voce di un diario alimentare italiano.\nVoce attuale: ${JSON.stringify({pasto:o.m,nome:o.nome,voci:perAI(o)})}\nCorrezione della persona: ${JSON.stringify(t.slice(0,1000))}\nRestituisci un solo pasto, completo e corretto. Lascia invariato ciò che la correzione non tocca. "dubbio" null.\n${FORMATO}`,{cache:false});
+    const n=clean(r?.pasti?.[0],o.d);if(!n)throw{};n.voci.forEach(v=>{const s=o.voci.find(x=>x.n===v.n);if(s&&!v.t&&Math.abs(s.kcal-v.kcal)<1)origine(v,s)});const now=items.get(i);if(!now)return;const c={...now,nome:n.nome,voci:n.voci,m:n.m,dubbio:null};items.set(i,c);put(i,c);draw();if(dlg.open&&cur===i&&s.isConnected)sheet(i);toast('Corretto','Annulla',()=>put(i,o));cercaWeb(i)}
   catch(x){say(ERR[x?.code]||'Non sono riuscito a correggere. Riprova.');if(s.isConnected)$('fix').disabled=false}});
 dlg.addEventListener('close',()=>{cur=null});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)return;const T=today();if(T!==lastToday){if(day===lastToday)day=T;lastToday=T}draw()});
