@@ -37,8 +37,8 @@ const base64 = (blob) => new Promise((ok, no) => {
 // --- Gemini: stesso schema, chiamato direttamente. La chiave va nell'intestazione, mai nell'indirizzo. ---
 const G = 'https://generativelanguage.googleapis.com/v1beta/models/';
 const RISERVA = 'gemini-3.5-flash-lite';
-async function google(key, percorso, corpo, signal) {
-  const stop = AbortSignal.timeout(120_000);
+async function google(key, percorso, corpo, signal, attesa = 60_000) {
+  const stop = AbortSignal.timeout(attesa);
   let r;
   try {
     r = await fetch(G + percorso, {
@@ -84,15 +84,17 @@ async function gemini(key, model, prompt, { images, signal, effort, schema }) {
   const parts = [{ text: prompt }];
   if (images) parts.unshift({ inlineData: { mimeType: 'image/jpeg', data: await base64(images) } });
   const corpo = { contents: [{ role: 'user', parts }], generationConfig: {
-    maxOutputTokens: 16000, thinkingConfig: { thinkingLevel: effort.toUpperCase() },
+    maxOutputTokens: 16000, thinkingConfig: { thinkingLevel: 'LOW' },
     ...(schema && { responseMimeType: 'application/json', responseJsonSchema: schema }),
   } };
   let r;
-  try { r = await google(key, model + ':generateContent', corpo, signal); }
+  const t0 = Date.now(), segna = (m) => { window.Strati.tempo = { s: Math.round((Date.now() - t0) / 1000), riserva: m !== model }; };
+  // se il modello principale non risponde in tempo si passa a quello leggero
+  try { r = await google(key, model + ':generateContent', corpo, signal, 25_000); segna(model); }
   catch (e) {
     // limite raggiunto, modello occupato o ritirato: si prova quello leggero, che ha un limite suo
     if (!['quota', 'pieno', 'modello'].includes(e.code) || model === RISERVA) throw e;
-    try { r = await google(key, RISERVA + ':generateContent', corpo, signal); }
+    try { r = await google(key, RISERVA + ':generateContent', corpo, signal); segna(RISERVA); }
     catch (e2) { throw e2.code === 'cancelled' ? e2 : e; }
   }
   const c = r?.candidates?.[0];
