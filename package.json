@@ -1,0 +1,6 @@
+{
+  "name": "strati",
+  "private": true,
+  "scripts": { "build": "esbuild src/claude.js --bundle --minify --format=iife --target=safari16 --outfile=claude.js" },
+  "devDependencies": { "@anthropic-ai/sdk": "1.25.0", "esbuild": "0.28.2", "@fontsource-variable/gabarito": "*" }
+}
