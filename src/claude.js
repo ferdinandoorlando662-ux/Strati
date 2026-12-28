@@ -1,4 +1,4 @@
-// Collegamento a Claude con la chiave della persona, salvata solo sul suo telefono.
+// Collegamento a Gemini o a Claude con la chiave della persona, salvata solo sul suo telefono.
 // Si compila in ../claude.js con: npm install && npm run build
 import Anthropic from '@anthropic-ai/sdk';
 
@@ -34,8 +34,59 @@ const base64 = (blob) => new Promise((ok, no) => {
   const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = no; r.readAsDataURL(blob);
 });
 
+// --- Gemini: stesso schema, chiamato direttamente. La chiave va nell'intestazione, mai nell'indirizzo. ---
+const G = 'https://generativelanguage.googleapis.com/v1beta/models/';
+const RISERVA = 'gemini-3.5-flash-lite';
+async function google(key, percorso, corpo, signal) {
+  const stop = AbortSignal.timeout(120_000);
+  let r;
+  try {
+    r = await fetch(G + percorso, {
+      method: corpo ? 'POST' : 'GET',
+      headers: { 'x-goog-api-key': key, ...(corpo && { 'content-type': 'application/json' }) },
+      body: corpo && JSON.stringify(corpo),
+      signal: signal ? AbortSignal.any([signal, stop]) : stop,
+    });
+  } catch { throw { code: signal?.aborted ? 'cancelled' : stop.aborted ? 'pieno' : 'offline' }; }
+  const d = await r.json().catch(() => null);
+  if (r.ok) return d;
+  const m = JSON.stringify(d?.error || '');
+  throw { code: r.status === 401 || /API_KEY_INVALID|API key/i.test(m) ? 'chiave'
+    : /location is not supported/i.test(m) ? 'paese'
+    : r.status === 429 ? 'quota'
+    : r.status === 403 || r.status === 404 ? 'modello'
+    : r.status >= 500 ? 'pieno' : 'altro' };
+}
+async function gemini(key, model, prompt, { images, signal, effort, schema }) {
+  const parts = [{ text: prompt }];
+  if (images) parts.unshift({ inlineData: { mimeType: 'image/jpeg', data: await base64(images) } });
+  const corpo = { contents: [{ role: 'user', parts }], generationConfig: {
+    maxOutputTokens: 16000, thinkingConfig: { thinkingLevel: effort.toUpperCase() },
+    ...(schema && { responseMimeType: 'application/json', responseJsonSchema: schema }),
+  } };
+  let r;
+  try { r = await google(key, model + ':generateContent', corpo, signal); }
+  catch (e) {
+    // limite raggiunto, modello occupato o ritirato: si prova quello leggero, che ha un limite suo
+    if (!['quota', 'pieno', 'modello'].includes(e.code) || model === RISERVA) throw e;
+    try { r = await google(key, RISERVA + ':generateContent', corpo, signal); }
+    catch (e2) { throw e2.code === 'cancelled' ? e2 : e; }
+  }
+  const c = r?.candidates?.[0];
+  if (c?.finishReason !== 'STOP') throw { code: 'altro' };
+  const testo = (c.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('');
+  if (!schema) return testo;
+  try { return JSON.parse(testo); } catch { throw { code: 'altro' }; }
+}
+
 window.Strati = {
   async prova(key, model) {
+    if (model.startsWith('gemini')) {
+      // una richiesta vera e minima: scopre subito anche blocchi per paese o modello
+      try { await gemini(key, model, 'Rispondi solo: ok', { effort: 'low' }); }
+      catch (e) { if (e.code !== 'quota') throw e; }
+      return;
+    }
     try { await client(key).models.retrieve(model); } catch (e) { throw { code: codice(e) }; }
   },
   stima: (key, model, prompt, { images, signal, colori }) => chiedi(key, model, prompt, { images, signal, effort: 'medium', schema: schema(colori) }),
@@ -43,6 +94,7 @@ window.Strati = {
 };
 
 async function chiedi(key, model, prompt, { images, signal, effort, schema }) {
+    if (model.startsWith('gemini')) return gemini(key, model, prompt, { images, signal, effort, schema });
     try {
       const content = [{ type: 'text', text: prompt }];
       if (images) content.unshift({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: await base64(images) } });

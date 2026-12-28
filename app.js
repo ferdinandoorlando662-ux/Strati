@@ -26,7 +26,7 @@ const store={put(i,o){items.set(i,o);save_()},del(i){items.delete(i);save_()},pr
   // recupera dalla seconda copia ciò che manca nella prima
   const manca=k=>{try{return localStorage.getItem(k)===null}catch{return true}};
   try{
-    for(const k of['stratiChiave','stratiModello']){const v=await kv(k);if(manca(k)){if(v){mem[k]=v;scrivi(k,v).catch(()=>{})}}else if(!v)await kv(k,localStorage.getItem(k))}
+    for(const k of['stratiChiave','stratiGemini','stratiModello']){const v=await kv(k);if(manca(k)){if(v){mem[k]=v;scrivi(k,v).catch(()=>{})}}else if(!v)await kv(k,localStorage.getItem(k))}
     const v=await kv('strati');
     if(manca('strati')){if(v){const L=JSON.parse(v);items=new Map([...Object.entries(L.items||{}),...items]);prof=prof||L.prof||null;save_()}}else if(!v)await kv('strati',localStorage.strati);
   }catch{}
@@ -36,7 +36,8 @@ addEventListener('storage',e=>{if(e.key==='strati'){read();draw()}});
 navigator.storage?.persist?.().catch(()=>{});
 // chiave e modello stanno a parte: non finiscono mai nel backup
 const leggi=k=>{try{return localStorage.getItem(k)||mem[k]||''}catch{return mem[k]||''}};
-const cfg={get k(){return leggi('stratiChiave')},get m(){return leggi('stratiModello')||'claude-opus-5-6'}};
+const cfg={get m(){return leggi('stratiModello')||(leggi('stratiChiave')?'claude-opus-5-6':'gemini-helium')},get k(){return leggi(posto(cfg.m))},get ai(){return chi(cfg.m)}};
+const chi=m=>m.startsWith('gemini')?'Gemini':'Claude',posto=m=>chi(m)==='Gemini'?'stratiGemini':'stratiChiave';
 
 const put=async(i,o)=>{await ready;return store.put(i,o)},del=async i=>{await ready;return store.del(i)};
 
@@ -74,7 +75,7 @@ function draw(){
   const w=items.get('acqua-'+day)?.ml||0;$('wt').innerHTML=`Acqua <b class="num">${nf(w/1000,2)} l</b>`;$('wm').disabled=!w;
   let h=pend.filter(p=>p.d===day).map(pendHTML).join('');
   if(!loaded)h+=`<p class="empty">${late?'Il diario non è raggiungibile in questo momento. Controlla la connessione, continuo a provare.':'Apro il diario…'}</p>`;
-  else if(!es.length&&!h)h+=!cfg.k&&day===T?`<p class="empty">Per stimare i piatti, Strati usa Claude con una tua chiave.<br><button class="link" data-set>Collega Claude</button></p>`:day===T?`<p class="empty">Ancora niente. Scrivi, detta o fotografa quello che mangi.<button class="link" data-ex="Cappuccino e cornetto alla crema">Prova con «cappuccino e cornetto alla crema»</button></p>`:`<p class="empty">Nessun pasto segnato in questo giorno.</p>`;
+  else if(!es.length&&!h)h+=!cfg.k&&day===T?`<p class="empty">Per stimare i piatti, Strati usa ${cfg.ai} con una tua chiave.<br><button class="link" data-set>Collega ${cfg.ai}</button></p>`:day===T?`<p class="empty">Ancora niente. Scrivi, detta o fotografa quello che mangi.<button class="link" data-ex="Cappuccino e cornetto alla crema">Prova con «cappuccino e cornetto alla crema»</button></p>`:`<p class="empty">Nessun pasto segnato in questo giorno.</p>`;
   for(const me of MEALS){const x=es.filter(([,o])=>o.m===me);if(!x.length)continue;
     h+=`<h2>${MN[me]}<span>${nf(sumV(x.flatMap(([,o])=>o.voci)).kcal)}</span></h2>`+x.map(([i,o])=>{const s=sumV(o.voci);
       return`<button class="row" data-open="${esc(i)}"><span class="mini">${mini(o.voci)}</span><span><strong>${esc(o.nome)}</strong><small>${nf(s.p)} proteine, ${nf(s.c)} carboidrati, ${nf(s.f)} grassi</small></span><span class="num">${nf(s.kcal)}</span></button>`+(o.dubbio?`<div class="ask"><p>${esc(o.dubbio.q)}</p><div class="opts">${o.dubbio.o.map((a,n)=>`<button data-ans="${esc(i)}" data-n="${n}">${esc(a.t)}</button>`).join('')}<button class="plain" data-ans="${esc(i)}" data-n="-1">Va bene così</button></div></div>`:'')}).join('')}
@@ -128,7 +129,7 @@ function drawVoto(){
     V.righe.map(r=>`<div class="pt" style="height:${34+r.max*10}px"><i style="background:${col(r.c)};transform:scaleX(${r.v/r.max})"></i><span>${NN[r.k]} ${nf(V.t[r.k],['z','s','sale'].includes(r.k)?1:0)} ${r.k==='kcal'?`su ${nf(r.m)}`:`g, ${r.su?'almeno':'max'} ${nf(r.m,r.k==='sale'?1:0)}`}</span><span><b>${nf(r.v,1)}</b> su ${r.max}</span></div>`).join('')+
     `<section><h2>Come migliorare</h2>${tips.length?tips.map(([a,b])=>`<p class="tip"><b>${esc(a)}</b>${esc(b)}</p>`).join(''):`<p class="tip">${V.corso?'Per ora va tutto bene. Continua così.':'Niente da correggere: tutti i valori sono dove dovrebbero.'}</p>`}
     <h2>Idee sui tuoi piatti</h2>${S?`<p class="tip">${esc(S.bene)}</p>`+S.consigli.map(c=>`<p class="tip"><b>${esc(c.titolo)}</b>${esc(c.testo)}</p>`).join('')+(vecchio?'<p class="note">Da allora hai cambiato il diario.</p>':''):''}
-    ${chiedo===day?'<p class="note work">Guardo cosa hai mangiato</p>':(!S||vecchio)?`${S?'':'<p class="note">Claude guarda i pasti di questo giorno e propone cambi concreti. Usa un po’ del tuo credito.</p>'}${chiedoErr?`<p class="note">${esc(chiedoErr)}</p>`:''}<button class="go" data-idee>${S?'Aggiorna le idee':'Chiedi a Claude'}</button>`:''}</section>`;
+    ${chiedo===day?'<p class="note work">Guardo cosa hai mangiato</p>':(!S||vecchio)?`${S?'':`<p class="note">${cfg.ai} guarda i pasti di questo giorno e propone cambi concreti. ${cfg.ai==='Gemini'?'Conta come una richiesta del tuo limite giornaliero.':'Usa un po’ del tuo credito.'}</p>`}${chiedoErr?`<p class="note">${esc(chiedoErr)}</p>`:''}<button class="go" data-idee>${S?'Aggiorna le idee':'Chiedi a '+cfg.ai}</button>`:''}</section>`;
   }
   const m=monday(day),ds=[0,1,2,3,4,5,6].map(i=>add(m,i)),vv=ds.map(k=>k>today()?null:voto(k)),ok=vv.filter(v=>v&&!v.poco&&!v.corso);
   h+=`<section><h2>Settimana${ok.length>1?`<span>media ${nf(ok.reduce((a,v)=>a+v.n,0)/ok.length,1)}</span>`:''}</h2><div id="vw">${ds.map((k,i)=>`<div><b>${vv[i]&&!vv[i].poco?nf(vv[i].n,1):'–'}</b>${dt(k).toLocaleDateString('it-IT',{weekday:'short'})}</div>`).join('')}</div><p class="note">Il voto è un’indicazione basata su stime, non un giudizio medico.</p></section>`;
@@ -156,7 +157,7 @@ const mostra=v=>{vista=v;$('diario').hidden=v!=='diario';$('voto').hidden=v!=='v
 $('tD').onclick=()=>mostra('diario');$('tV').onclick=()=>mostra('voto');
 const go=d=>{chiedoErr='';day=d>today()?today():d;draw();document.querySelector('main').scrollTop=0};
 
-/* --- Claude --- */
+/* --- stime --- */
 let pend=[];
 const FORMATO=`Rispondi solo con JSON, in questa forma:
 {"pasti":[{"giorno":0,"pasto":"colazione|pranzo|cena|spuntino","nome":"Pasta al pomodoro","voci":[{"n":"Spaghetti cotti","g":200,"kcal":150,"p":5.3,"c":30,"f":0.9,"fi":1.8,"z":0.6,"s":0.2,"sale":0.01,"col":"limone"}],"dubbio":{"q":"Quanto olio c'era?","o":[{"t":"Un filo","voce":2,"g":5},{"t":"Un cucchiaio","voce":2,"g":10}]}}],"acqua_ml":0,"errore":""}
@@ -178,7 +179,7 @@ function clean(m,base){
   const n=Math.max(-30,Math.min(0,Math.round(+m.giorno||0)));
   return{d:add(base,n),m:MEALS.includes(m.pasto)?m.pasto:mealNow(),t:Date.now(),nome:String(m.nome||voci[0].n).slice(0,90),voci,dubbio:q?.q&&o.length>1?{q:String(q.q).slice(0,140),o}:null};
 }
-const ERR={memoria:'Il telefono non mi lascia salvare la chiave. Se sei in navigazione privata, apri Strati dalla sua icona.',none:'Prima collega Claude con la tua chiave: tocca «Impostazioni» in alto.',chiave:'La chiave non è valida o è stata revocata. Controllala nelle impostazioni.',credito:'Il credito API è finito. Ricaricalo su platform.claude.com.',rate_limited:'Troppe richieste, o limite di spesa raggiunto. Riprova tra un po’.',pieno:'Claude è sovraccarico in questo momento. Riprova tra poco.',modello:'La tua chiave non può usare questo modello. Scegline un altro nelle impostazioni.',offline:'Non c’è connessione. Riprova quando torna.'};
+const ERR={memoria:'Il telefono non mi lascia salvare la chiave. Se sei in navigazione privata, apri Strati dalla sua icona.',none:'Prima collega la tua chiave: tocca «Impostazioni» in alto.',quota:'Hai finito le richieste gratuite di Gemini per ora. Riprova tra un minuto; se non va, il limite giornaliero riparte domattina.',paese:'Google non offre Gemini gratis per questa chiave nel tuo paese.',chiave:'La chiave non è valida o è stata revocata. Controllala nelle impostazioni.',credito:'Questa chiave Claude non ha credito API, che è separato dall’abbonamento. Nelle impostazioni puoi passare a Gemini.',rate_limited:'Troppe richieste, o limite di spesa raggiunto. Riprova tra un po’.',pieno:'Claude è sovraccarico in questo momento. Riprova tra poco.',modello:'La tua chiave non può usare questo modello. Scegline un altro nelle impostazioni.',offline:'Non c’è connessione. Riprova quando torna.'};
 async function ask(prompt,{images,signal}={}){if(!cfg.k)throw{code:'none'};return window.Strati.stima(cfg.k,cfg.m,prompt,{images,signal,colori:Object.keys(PAL)})}
 async function run(p){
   p.err=null;p.ctl=new AbortController();draw();
@@ -290,21 +291,24 @@ function merge(txt){
   const g=L.prof?.g;if(g&&!prof){const u=L.prof.u;prof={g:Object.fromEntries(GF.map(k=>[k,num(g[k],9000)||DEF[k]])),u:u?{sesso:u.sesso==='f'?'f':'m',eta:num(u.eta,120),alt:num(u.alt,250),peso:num(u.peso,400),att:num(u.att,2)||1.2,fine:['meno','piu'].includes(u.fine)?u.fine:'pari'}:null}}
   save_();return n;
 }
-function setSheet(){
+function setSheet(M=cfg.m){
+  const G=chi(M)==='Gemini',K=leggi(posto(M));
   cur=null;
   dlg.innerHTML=`<div class="dh"><h2>Impostazioni</h2><button class="link" data-x>Chiudi</button></div>
-  <h3>Claude</h3>${cfg.k?'':`<ol><li>Entra su <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a> e aggiungi un po’ di credito.</li><li>Imposta un limite di spesa mensile basso.</li><li>Crea una chiave solo per Strati e incollala qui.</li></ol>`}
-  <form id="kf" class="f">${cfg.k?`<p class="ok w"><b>Chiave collegata</b>Finisce con ${esc(cfg.k.slice(-4))}. Non devi reinserirla.</p>`:""}<label class="w">${cfg.k?"Cambia chiave":"Chiave API"}<input id="ak" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${cfg.k?'Lascia vuoto per tenere questa':'sk-ant-…'}"></label>
-  <label class="w">Modello<select id="am"><option value="claude-opus-5-6">Più preciso (Opus 5.6)</option><option value="claude-sonnet-5-6">Più economico (Sonnet 5.6)</option></select></label><button class="go w" style="margin:0">Salva e prova</button><p class="note w" id="kn" role="status" style="margin:0">La chiave resta su questo telefono e viene mandata solo ad Anthropic. Foto e testi vanno ad Anthropic per la stima.</p></form>
-  ${cfg.k?'<button class="link" data-kdel>Togli la chiave da questo telefono</button>':''}
+  <h3>Chi stima i piatti</h3>
+  <form id="kf" class="f"><label class="w">Servizio<select id="am"><option value="gemini-helium">Gemini, gratis con limiti</option><option value="claude-opus-5-6">Claude Opus 5.6, a pagamento</option><option value="claude-sonnet-5-6">Claude Sonnet 5.6, a pagamento</option></select></label>
+  ${K?`<p class="ok w"><b>Chiave ${chi(M)} collegata</b>Finisce con ${esc(K.slice(-4))}. Non devi reinserirla.</p>`:G?`<ol class="w"><li>Apri <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> ed entra con il tuo account Google.</li><li>Crea una chiave e copiala con il pulsante.</li><li>Incollala qui. Non attivare la fatturazione.</li></ol>`:`<ol class="w"><li>Entra su <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a> e aggiungi credito. L’abbonamento a Claude non vale qui.</li><li>Imposta un limite di spesa mensile basso.</li><li>Crea una chiave solo per Strati e incollala qui.</li></ol>`}
+  <label class="w">${K?'Cambia chiave':'Chiave '+chi(M)}<input id="ak" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${K?'Lascia vuoto per tenere questa':G?'Incolla la chiave di Google':'sk-ant-…'}"></label>
+  <button class="go w" style="margin:0">Salva e prova</button><p class="note w" id="kn" role="status" style="margin:0">La chiave resta su questo telefono e viene mandata solo a ${G?'Google':'Anthropic'}, insieme a foto e testi da stimare.${G?' Con il piano gratuito Google può usarli per migliorare i suoi prodotti: evita foto con persone o documenti.':''}</p></form>
+  ${K?`<button class="link" data-kdel="${posto(M)}">Togli la chiave da questo telefono</button>`:''}
   <h3>Diario</h3><p class="note" style="margin:0">Il diario sta solo su questo telefono. Se elimini l’app dalla schermata Home lo perdi, quindi salva una copia ogni tanto.</p>
   <button class="go" data-exp>Salva una copia</button>
   <form id="bf" style="margin-top:18px"><label class="note">Importa: incolla qui il diario copiato<textarea id="kb"></textarea></label><button class="go" style="margin-top:8px">Importa</button></form>
   <label class="note" style="display:block">Oppure scegli il file di una copia<input type="file" id="bi" accept=".json,application/json" style="display:block;margin-top:8px;font-size:16px"></label><p class="note" id="bn" role="status"></p><p class="note" id="st"></p>`;
-  (async()=>{const app=navigator.standalone||matchMedia("(display-mode: standalone)").matches,p=await navigator.storage?.persisted?.().catch(()=>null);if($("st"))$("st").textContent=`Versione 3, aperta ${app?"come app":"nel browser"}, memoria ${p?"protetta":"non protetta"}, ${[...items.values()].filter(o=>o.voci).length} pasti salvati.${app?"":" Quello che salvi qui non compare nell’app sulla schermata Home."}`})();
-  $('am').value=cfg.m;if(!$('am').value)$('am').selectedIndex=0;open();
-  $('kf').onsubmit=async e=>{e.preventDefault();const k=$('ak').value.trim()||cfg.k,m=$('am').value,t=$('kn'),b=e.target.querySelector('button');if(!k)return t.textContent='Incolla la chiave.';
-    b.disabled=true;t.textContent='Provo la chiave';try{await window.Strati.prova(k,m);mem.stratiChiave=k;mem.stratiModello=m;await scrivi('stratiChiave',k);await scrivi('stratiModello',m);dlg.close();draw();toast('Claude è collegato')}catch(x){t.textContent=ERR[x?.code]||'Non sono riuscito a provarla. Riprova.'}b.disabled=false};
+  (async()=>{const app=navigator.standalone||matchMedia("(display-mode: standalone)").matches,p=await navigator.storage?.persisted?.().catch(()=>null);if($("st"))$("st").textContent=`Versione 4, aperta ${app?"come app":"nel browser"}, memoria ${p?"protetta":"non protetta"}, ${[...items.values()].filter(o=>o.voci).length} pasti salvati.${app?"":" Quello che salvi qui non compare nell’app sulla schermata Home."}`})();
+  $('am').value=M;if(!$('am').value)$('am').selectedIndex=0;$('am').onchange=e=>setSheet(e.target.value);open();
+  $('kf').onsubmit=async e=>{e.preventDefault();const m=$('am').value,k=$('ak').value.trim()||leggi(posto(m)),t=$('kn'),b=e.target.querySelector('button');if(!k)return t.textContent='Incolla la chiave.';if(G===k.startsWith('sk-'))return t.textContent=G?'Questa non è una chiave di Google. Copiala da Google AI Studio.':'Questa non è una chiave di Claude: deve iniziare con sk-ant-.';
+    b.disabled=true;t.textContent='Provo la chiave';try{await window.Strati.prova(k,m);mem[posto(m)]=k;mem.stratiModello=m;await scrivi(posto(m),k);await scrivi('stratiModello',m);dlg.close();draw();toast(chi(m)+' è collegato')}catch(x){t.textContent=ERR[x?.code]||'Non sono riuscito a provarla. Riprova.'}b.disabled=false};
   const imp=x=>{try{const n=merge(x);$('bn').textContent=n===1?'Importato 1 pasto.':`Importati ${n} pasti.`;$('kb').value=''}catch{$('bn').textContent='Non riconosco questa copia del diario.'}};
   $('bf').onsubmit=e=>{e.preventDefault();if($('kb').value.trim())imp($('kb').value)};
   $('bi').onchange=async e=>{const f=e.target.files[0];if(f)imp(await f.text())};
@@ -314,7 +318,7 @@ async function backup(){
   if(navigator.canShare?.({files:[f]})){try{await navigator.share({files:[f]});return}catch(e){if(e.name==='AbortError')return}}
   const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
 }
-$('set').onclick=setSheet;$('goals').onclick=goalsSheet;$('wp').onclick=()=>water(250);$('wm').onclick=()=>water(-250);
+$('set').onclick=()=>setSheet();$('goals').onclick=goalsSheet;$('wp').onclick=()=>water(250);$('wm').onclick=()=>water(-250);
 
 /* --- tocchi --- */
 document.addEventListener('click',e=>{
@@ -327,7 +331,7 @@ document.addEventListener('click',e=>{
   else if(d.ans){const c=structuredClone(items.get(d.ans)),a=c.dubbio?.o[d.n];if(a)c.voci[a.voce].g=a.g;c.dubbio=null;items.set(d.ans,c);put(d.ans,c);draw()}
   else if('x'in d)dlg.close();
   else if('idee'in d)idee();else if('set'in d)setSheet();else if('exp'in d)backup();
-  else if('kdel'in d){delete mem.stratiChiave;scrivi('stratiChiave',null).catch(()=>{});dlg.close();draw();toast('Chiave tolta')}
+  else if('kdel'in d){delete mem[d.kdel];scrivi(d.kdel,null).catch(()=>{});dlg.close();draw();toast('Chiave tolta')}
   else if('man'in d){cur=null;editV()}
   else if(cur&&items.has(cur)){const o=items.get(cur),c=structuredClone(o);
     if(d.st){const v=c.voci[d.st],s=v.g>=50?10:v.g>=15?5:1;v.g=Math.max(0,Math.round(v.g+s*d.by));c.dubbio=null;save(c)}
